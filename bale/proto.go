@@ -23,18 +23,19 @@ type BaleRPC struct {
 // VerifiedRPCs is the set of real Bale gRPC calls observed in the web client.
 // Each entry maps to a live RPC endpoint. The list should be re-validated
 // whenever the Bale web bundle is updated.
+// Validated against web.bale.ai/static/js/index.d1446cb5b7.js
 var VerifiedRPCs = []BaleRPC{
 	{"bale.v1.Configs", "GetParameters"},
 	{"bale.users.v1.Users", "GetContacts"},
 	{"bale.users.v1.Users", "LoadUsers"},
 	{"bale.users.v1.Users", "SearchContacts"},
 	{"bale.users.v1.Users", "ImportContacts"},
-	{"bale.auth.v1.Auth", "Send"},
-	{"bale.fanoos.v1.fanoos", "GetParameters"},
-	{"bale.feedback.v1.FeedBack", "Send"},
-	{"bale.ramz.v1.Ramz", "GetParameters"},
-	{"bale.report.v1.Report", "Send"},
-	{"ai.bale.pushak.Push", "Send"},
+	{"bale.auth.v1.Auth", "GetAuthSessions"},
+	{"bale.fanoos.v1.fanoos", "Send"},
+	{"bale.feedback.v1.FeedBack", "SendFeedBack"},
+	{"bale.ramz.v1.Ramz", "CheckPasswordSet"},
+	{"bale.report.v1.Report", "ReportDismiss"},
+	{"ai.bale.pushak.Push", "RegisterPush"},
 }
 
 // MaxPayloadSize is the hard cap on a single wrapped tunnel payload (4 MiB).
