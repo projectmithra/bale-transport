@@ -8,8 +8,11 @@
 // data to the backend proxy server (Xray/SingBox) via WebSocket.
 //
 // Usage:
-//   BACKEND=ws://127.0.0.1:8443 node unwrapper.js
-//   BACKEND=ws://127.0.0.1:8443 PORT=8080 node unwrapper.js
+//   BACKEND=ws://127.0.0.1:8443/api/v4/sync/data-stream node unwrapper.js
+//   BACKEND=ws://xray:8443/api/v4/sync/data-stream PORT=8080 node unwrapper.js
+//
+// The BACKEND URL must include the full path to the Xray endpoint.
+// Without the path, Xray returns 404 on bare WebSocket upgrade.
 // 
 
 'use strict';

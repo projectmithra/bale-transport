@@ -14,7 +14,7 @@ COPY server/unwrapper/unwrapper.js .
 
 ENV NODE_ENV=production
 ENV PORT=80
-ENV BACKEND=ws://127.0.0.1:8443
+ENV BACKEND=ws://127.0.0.1:8443/api/v4/sync/data-stream
 ENV BACKEND_PATH=/api/v4/sync/data-stream
 
 # Run as the unprivileged `node` user that the base image provides
