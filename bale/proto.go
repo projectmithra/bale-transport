@@ -480,67 +480,45 @@ func AddPadding(data []byte) []byte {
 	return w.Finish()
 }
 
-// StripPadding reverses AddPadding. Accepts both the new protobuf-encoded
-// format (first byte 0x0A) and the legacy 4-byte uint32_be format for
-// backward compatibility during rollover.
+// StripPadding reverses AddPadding. Returns nil for any malformed input
+// so the caller can distinguish "no data" from "raw passthrough."
 //
 // New format: [0x0A][varint(outerLen)][varint(dataLen)][data][padding]
 // Legacy format: [uint32_be(dataLen)][data][padding]
 func StripPadding(data []byte) []byte {
 	if len(data) < 2 {
-		return data
+		return nil
 	}
-	// New format: 0x0A tag, outer varint, then inner varint for data length
+	// New format: 0x0A tag (field 1, length-delimited)
 	if data[0] == 0x0A {
-		// Read outer length (total inner payload size)
-		pos := 1
-		var outerLen uint32
-		var shift uint
-		for pos < len(data) {
-			b := data[pos]
-			pos++
-			outerLen |= uint32(b&0x7F) << shift
-			if b&0x80 == 0 {
-				break
-			}
-			shift += 7
-			if shift > 35 {
-				return data
-			}
+		outerLen, n := binary.Uvarint(data[1:])
+		if n <= 0 || n > binary.MaxVarintLen32 || outerLen > uint64(^uint32(0)) {
+			return nil
 		}
-		// fieldEnd marks the boundary of the protobuf field.
-		// All inner reads must stay within [pos, fieldEnd).
-		fieldEnd := pos + int(outerLen)
-		if fieldEnd > len(data) {
-			return data
+		field := data[1+n:]
+		// The outer field must consume every remaining byte exactly.
+		if outerLen != uint64(len(field)) {
+			return nil
 		}
-		// Read inner data length (within the field)
-		var dataLen uint32
-		shift = 0
-		for pos < fieldEnd {
-			b := data[pos]
-			pos++
-			dataLen |= uint32(b&0x7F) << shift
-			if b&0x80 == 0 {
-				break
-			}
-			shift += 7
-			if shift > 35 {
-				return data
-			}
+		dataLen, m := binary.Uvarint(field)
+		if m <= 0 || m > binary.MaxVarintLen32 || dataLen > uint64(^uint32(0)) {
+			return nil
 		}
-		if pos+int(dataLen) > fieldEnd {
-			return data
+		if dataLen > MaxPayloadSize {
+			return nil
 		}
-		return data[pos : pos+int(dataLen)]
+		if uint64(m)+dataLen > outerLen {
+			return nil
+		}
+		return field[m : m+int(dataLen)]
 	}
 	// Legacy format: 4-byte big-endian uint32 length prefix
 	if len(data) < paddingLenPrefix {
-		return data
+		return nil
 	}
 	realLen := int(binary.BigEndian.Uint32(data[0:paddingLenPrefix]))
 	if realLen < 0 || realLen+paddingLenPrefix > len(data) {
-		return data
+		return nil
 	}
 	return data[paddingLenPrefix : paddingLenPrefix+realLen]
 }

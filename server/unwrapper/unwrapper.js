@@ -217,49 +217,60 @@ function detectPaddingSize(data) {
 
 function stripPadding(data, prefixSize) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  if (buf.length < 2) return buf;
+  if (buf.length < 2) return null;
   // New format: [0x0A][varint(outerLen)][varint(dataLen)][data][padding]
   if (buf[0] === 0x0A) {
     let pos = 1;
-    // Read outer length
+    // Read outer length varint (must terminate within 5 bytes for uint32)
     let outerLen = 0;
     let multiplier = 1;
+    let varintBytes = 0;
     while (pos < buf.length) {
       const b = buf[pos++];
       outerLen += (b & 0x7f) * multiplier;
+      varintBytes++;
       if ((b & 0x80) === 0) break;
+      if (varintBytes >= 5) return null;
       multiplier *= 128;
-      if (pos > 6) return buf;
     }
-    // fieldEnd: all inner reads must stay within this boundary
-    const fieldEnd = pos + outerLen;
-    if (fieldEnd > buf.length) return buf;
-    // Read inner data length (within the field)
+    if (varintBytes === 0 || !Number.isSafeInteger(outerLen) || outerLen > 0xFFFFFFFF) {
+      return null;
+    }
+    // outerLen must equal remaining bytes exactly
+    if (outerLen !== buf.length - pos) return null;
+    const fieldStart = pos;
+    // Read inner data length varint
     let dataLen = 0;
     multiplier = 1;
-    while (pos < fieldEnd) {
+    varintBytes = 0;
+    while (pos < buf.length) {
       const b = buf[pos++];
       dataLen += (b & 0x7f) * multiplier;
+      varintBytes++;
       if ((b & 0x80) === 0) break;
+      if (varintBytes >= 5) return null;
       multiplier *= 128;
-      if (pos > fieldEnd) return buf;
     }
-    if (pos + dataLen > fieldEnd) return buf;
+    if (varintBytes === 0 || !Number.isSafeInteger(dataLen) || dataLen > 0xFFFFFFFF) {
+      return null;
+    }
+    if (dataLen > MAX_PAYLOAD_SIZE) return null;
+    if (pos + dataLen > fieldStart + outerLen) return null;
     return buf.slice(pos, pos + dataLen);
   }
   // Legacy format: uint32_be or uint16_be prefix
   if (!prefixSize) prefixSize = PADDING_PREFIX;
-  if (buf.length < prefixSize) return buf;
+  if (buf.length < prefixSize) return null;
   let realLen;
   if (prefixSize === 4) {
     realLen = buf.readUInt32BE(0);
   } else {
     realLen = buf.readUInt16BE(0);
   }
-  if (realLen < 0 || realLen + prefixSize > buf.length) return buf;
+  if (realLen < 0 || realLen + prefixSize > buf.length) return null;
   return buf.slice(prefixSize, prefixSize + realLen);
 }
- 
+
 // ENVELOPE DECODE / ENCODE 
 
 function decodeClientEnvelope(buffer) {
@@ -498,6 +509,10 @@ wss.on('connection', (clientWs, req) => {
                 console.log(`${label} Detected padding: ${clientPaddingSize}-byte`);
               }
               const clean = stripPadding(reqMsg.payload, clientPaddingSize);
+              if (!clean || clean.length === 0) {
+                if (VERBOSE) console.log(label + ' malformed padding, dropping frame');
+                break;
+              }
               if (clean.length > MAX_PAYLOAD_SIZE) {
                 console.error(`${label} payload > MAX_PAYLOAD_SIZE after strip, closing`);
                 closeBoth();

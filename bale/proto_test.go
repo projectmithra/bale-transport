@@ -255,22 +255,38 @@ func TestPaddingLargePayload(t *testing.T) {
 }
 
 func TestStripPaddingInvalidInput(t *testing.T) {
-	// Too short
+	// Too short: returns nil
 	result := StripPadding([]byte{})
-	if len(result) != 0 {
-		t.Error("Expected empty for empty input")
+	if result != nil {
+		t.Error("Expected nil for empty input")
 	}
 
 	result = StripPadding([]byte{0x01})
-	if len(result) != 1 {
-		t.Error("Expected passthrough for 1-byte input")
+	if result != nil {
+		t.Error("Expected nil for 1-byte input")
 	}
 
-	// Length exceeds buffer — should return as-is (4-byte prefix claims 2^32-1 bytes)
+	// Legacy format with length exceeding buffer: returns nil
 	bad := []byte{0xFF, 0xFF, 0xFF, 0xFF, 0x01}
 	result = StripPadding(bad)
-	if !bytes.Equal(result, bad) {
-		t.Error("Expected passthrough for invalid length prefix")
+	if result != nil {
+		t.Error("Expected nil for invalid length prefix")
+	}
+
+	// New format: outerLen != remaining bytes (trailing garbage)
+	// 0x0A 0x02 [0x01 0x41] 0x42 -> outerLen=2 but 3 bytes remain
+	trailing := []byte{0x0A, 0x02, 0x01, 0x41, 0x42}
+	result = StripPadding(trailing)
+	if result != nil {
+		t.Error("Expected nil when outerLen != remaining bytes")
+	}
+
+	// New format: inner dataLen exceeds field boundary
+	// 0x0A 0x02 [0x02 0x41] -> outerLen=2, dataLen=2, but only 1 byte left
+	overflow := []byte{0x0A, 0x02, 0x02, 0x41}
+	result = StripPadding(overflow)
+	if result != nil {
+		t.Error("Expected nil when dataLen exceeds field boundary")
 	}
 }
 
