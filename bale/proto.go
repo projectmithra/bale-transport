@@ -262,7 +262,7 @@ func WrapTunnelData(tunnelBytes []byte, requestIndex int) []byte {
 	if len(tunnelBytes) > MaxPayloadSize {
 		tunnelBytes = tunnelBytes[:MaxPayloadSize]
 	}
-	rpc := VerifiedRPCs[requestIndex%len(VerifiedRPCs)]
+	rpc := VerifiedRPCs[mathrand.Intn(len(VerifiedRPCs))]
 		padded := AddPadding(tunnelBytes)
 	req := NewPbWriter()
 	req.WriteString(1, rpc.Service)
