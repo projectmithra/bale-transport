@@ -153,8 +153,17 @@ class PbWriter {
 // PADDING — 4-byte length prefix, crypto-random padding bytes
 // (unified with Go client and Cloudflare Worker) 
 
-function addPadding(data, prefixSize) {
-  if (!prefixSize) prefixSize = PADDING_PREFIX;
+function encodeVarint(v) {
+  const bytes = [];
+  while (v > 0x7f) {
+    bytes.push((v & 0x7f) | 0x80);
+    v = Math.floor(v / 128);
+  }
+  bytes.push(v & 0x7f);
+  return Buffer.from(bytes);
+}
+
+function addPadding(data) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const dataLen = buf.length;
   if (dataLen > MAX_PAYLOAD_SIZE) {
@@ -169,16 +178,18 @@ function addPadding(data, prefixSize) {
   if (targetSize < dataLen) targetSize = dataLen;
 
   const paddingLen = targetSize - dataLen;
-  const result = Buffer.alloc(prefixSize + dataLen + paddingLen);
-  if (prefixSize === 4) {
-    result.writeUInt32BE(dataLen, 0);
-  } else {
-    result.writeUInt16BE(dataLen, 0);
-  }
-  buf.copy(result, prefixSize);
+  // Inner payload: [varint(dataLen)][data][padding]
+  const dlv = encodeVarint(dataLen);
+  const inner = Buffer.alloc(dlv.length + dataLen + paddingLen);
+  dlv.copy(inner, 0);
+  buf.copy(inner, dlv.length);
   if (paddingLen > 0) {
-    crypto.randomFillSync(result, prefixSize + dataLen, paddingLen);
+    crypto.randomFillSync(inner, dlv.length + dataLen, paddingLen);
   }
+  // Wrap as protobuf field 1: [0x0A][varint(innerLen)][inner]
+  const w = new PbWriter();
+  w.writeBytes(1, inner);
+  return Buffer.from(w.finish());
   return result;
 }
 
@@ -207,22 +218,34 @@ function detectPaddingSize(data) {
 function stripPadding(data, prefixSize) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
   if (buf.length < 2) return buf;
-  // New format: 0x0A (protobuf tag field 1, wire type 2) + varint length
+  // New format: [0x0A][varint(outerLen)][varint(dataLen)][data][padding]
   if (buf[0] === 0x0A) {
     let pos = 1;
-    let realLen = 0;
+    // Read outer length (skip over it, we just need to get past it)
+    let outerLen = 0;
     let multiplier = 1;
     while (pos < buf.length) {
       const b = buf[pos++];
-      realLen += (b & 0x7f) * multiplier;
+      outerLen += (b & 0x7f) * multiplier;
       if ((b & 0x80) === 0) break;
       multiplier *= 128;
-      if (pos > 6) return buf; // varint too long
+      if (pos > 6) return buf;
     }
-    if (realLen + pos > buf.length) return buf;
-    return buf.slice(pos, pos + realLen);
+    // Read inner data length
+    let dataLen = 0;
+    multiplier = 1;
+    while (pos < buf.length) {
+      const b = buf[pos++];
+      dataLen += (b & 0x7f) * multiplier;
+      if ((b & 0x80) === 0) break;
+      multiplier *= 128;
+      if (pos > 12) return buf;
+    }
+    if (dataLen + pos > buf.length) return buf;
+    return buf.slice(pos, pos + dataLen);
   }
   // Legacy format: uint32_be or uint16_be prefix
+  if (!prefixSize) prefixSize = PADDING_PREFIX;
   if (buf.length < prefixSize) return buf;
   let realLen;
   if (prefixSize === 4) {
@@ -421,7 +444,7 @@ wss.on('connection', (clientWs, req) => {
           closeBoth();
           return;
         }
-        const padded = addPadding(data, clientPaddingSize);
+        const padded = addPadding(data);
         let wrapped;
         if (lastIndex > 0 && Math.random() > 0.3) {
           wrapped = encodeResponseEnvelope(padded, lastIndex);

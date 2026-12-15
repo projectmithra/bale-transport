@@ -425,13 +425,14 @@ func extractFromUpdate(data []byte) ([]byte, error) {
 
 const paddingLenPrefix = 4
 
-// AddPadding encodes the data length using a protobuf-compatible tag+varint
-// prefix and appends random padding. The first byte is 0x0A (field 1,
-// wire type 2 / length-delimited), which is a valid protobuf tag. This
-// prevents the deterministic 0x00 first byte that the old uint32_be
-// scheme produced for payloads under 16MB.
+// AddPadding wraps data in a protobuf-valid padded envelope.
 //
-// Format: [0x0A][varint(dataLen)][data][random_padding]
+// Format: [0x0A][varint(innerLen)][varint(dataLen)][data][padding]
+//
+// The outer 0x0A tag (field 1, wire type 2) covers the entire inner
+// payload including padding, so a protobuf parser will not try to
+// interpret padding bytes as additional fields. The inner varint
+// encodes the real data length so StripPadding knows where data ends.
 func AddPadding(data []byte) []byte {
 	dataLen := len(data)
 	var targetSize int
@@ -448,46 +449,56 @@ func AddPadding(data []byte) []byte {
 	if targetSize < dataLen {
 		targetSize = dataLen
 	}
-	// Encode length as protobuf varint
-	var hdr []byte
-	hdr = append(hdr, 0x0A) // tag: field 1, wire type 2
+	paddingLen := targetSize - dataLen
+
+	// Build inner payload: [varint(dataLen)][data][padding]
+	// The varint tells StripPadding where the real data ends.
+	var dlv []byte
 	v := uint32(dataLen)
 	for v > 0x7F {
-		hdr = append(hdr, byte(v&0x7F)|0x80)
+		dlv = append(dlv, byte(v&0x7F)|0x80)
 		v >>= 7
 	}
-	hdr = append(hdr, byte(v&0x7F))
-	hdrLen := len(hdr)
-	paddingLen := targetSize - dataLen
-	result := make([]byte, hdrLen+dataLen+paddingLen)
-	copy(result, hdr)
-	copy(result[hdrLen:], data)
+	dlv = append(dlv, byte(v&0x7F))
+	inner := make([]byte, len(dlv)+dataLen+paddingLen)
+	copy(inner, dlv)
+	copy(inner[len(dlv):], data)
 	if paddingLen > 0 {
-		if _, err := rand.Read(result[hdrLen+dataLen:]); err != nil {
-			for i := hdrLen + dataLen; i < len(result); i++ {
-				result[i] = byte(mathrand.Intn(256))
+		if _, err := rand.Read(inner[len(dlv)+dataLen:]); err != nil {
+			for i := len(dlv) + dataLen; i < len(inner); i++ {
+				inner[i] = byte(mathrand.Intn(256))
 			}
 		}
 	}
-	return result
+
+	// Wrap as protobuf field 1 (length-delimited): [0x0A][varint(innerLen)][inner]
+	// The entire payload including padding is inside the protobuf field,
+	// so a parser will not try to interpret padding bytes as additional fields.
+	w := NewPbWriter()
+	w.WriteBytes(1, inner)
+	return w.Finish()
 }
 
 // StripPadding reverses AddPadding. Accepts both the new protobuf-encoded
 // format (first byte 0x0A) and the legacy 4-byte uint32_be format for
 // backward compatibility during rollover.
+//
+// New format: [0x0A][varint(outerLen)][varint(dataLen)][data][padding]
+// Legacy format: [uint32_be(dataLen)][data][padding]
 func StripPadding(data []byte) []byte {
 	if len(data) < 2 {
 		return data
 	}
-	// New format: 0x0A (protobuf tag) followed by varint length
+	// New format: 0x0A tag, outer varint, then inner varint for data length
 	if data[0] == 0x0A {
+		// Read outer length (total inner payload size)
 		pos := 1
-		var realLen uint32
+		var outerLen uint32
 		var shift uint
 		for pos < len(data) {
 			b := data[pos]
 			pos++
-			realLen |= uint32(b&0x7F) << shift
+			outerLen |= uint32(b&0x7F) << shift
 			if b&0x80 == 0 {
 				break
 			}
@@ -496,10 +507,28 @@ func StripPadding(data []byte) []byte {
 				return data
 			}
 		}
-		if int(realLen)+pos > len(data) {
+		if int(outerLen)+pos > len(data) {
 			return data
 		}
-		return data[pos : pos+int(realLen)]
+		// Read inner data length
+		var dataLen uint32
+		shift = 0
+		for pos < len(data) {
+			b := data[pos]
+			pos++
+			dataLen |= uint32(b&0x7F) << shift
+			if b&0x80 == 0 {
+				break
+			}
+			shift += 7
+			if shift > 35 {
+				return data
+			}
+		}
+		if int(dataLen)+pos > len(data) {
+			return data
+		}
+		return data[pos : pos+int(dataLen)]
 	}
 	// Legacy format: 4-byte big-endian uint32 length prefix
 	if len(data) < paddingLenPrefix {
