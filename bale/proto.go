@@ -508,13 +508,16 @@ func StripPadding(data []byte) []byte {
 				return data
 			}
 		}
-		if int(outerLen)+pos > len(data) {
+		// fieldEnd marks the boundary of the protobuf field.
+		// All inner reads must stay within [pos, fieldEnd).
+		fieldEnd := pos + int(outerLen)
+		if fieldEnd > len(data) {
 			return data
 		}
-		// Read inner data length
+		// Read inner data length (within the field)
 		var dataLen uint32
 		shift = 0
-		for pos < len(data) {
+		for pos < fieldEnd {
 			b := data[pos]
 			pos++
 			dataLen |= uint32(b&0x7F) << shift
@@ -526,7 +529,7 @@ func StripPadding(data []byte) []byte {
 				return data
 			}
 		}
-		if int(dataLen)+pos > len(data) {
+		if pos+int(dataLen) > fieldEnd {
 			return data
 		}
 		return data[pos : pos+int(dataLen)]
