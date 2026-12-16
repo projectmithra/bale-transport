@@ -233,7 +233,7 @@ function stripPadding(data, prefixSize) {
       if (varintBytes >= 5) return null;
       multiplier *= 128;
     }
-    if (varintBytes === 0 || !Number.isSafeInteger(outerLen) || outerLen > 0xFFFFFFFF) {
+    if (varintBytes === 0 || (buf[pos - 1] & 0x80) !== 0 || !Number.isSafeInteger(outerLen) || outerLen > 0xFFFFFFFF) {
       return null;
     }
     // outerLen must equal remaining bytes exactly
@@ -251,7 +251,7 @@ function stripPadding(data, prefixSize) {
       if (varintBytes >= 5) return null;
       multiplier *= 128;
     }
-    if (varintBytes === 0 || !Number.isSafeInteger(dataLen) || dataLen > 0xFFFFFFFF) {
+    if (varintBytes === 0 || (buf[pos - 1] & 0x80) !== 0 || !Number.isSafeInteger(dataLen) || dataLen > 0xFFFFFFFF) {
       return null;
     }
     if (dataLen > MAX_PAYLOAD_SIZE) return null;
@@ -509,10 +509,11 @@ wss.on('connection', (clientWs, req) => {
                 console.log(`${label} Detected padding: ${clientPaddingSize}-byte`);
               }
               const clean = stripPadding(reqMsg.payload, clientPaddingSize);
-              if (!clean || clean.length === 0) {
+              if (clean === null) {
                 if (VERBOSE) console.log(label + ' malformed padding, dropping frame');
                 break;
               }
+              if (clean.length === 0) break;
               if (clean.length > MAX_PAYLOAD_SIZE) {
                 console.error(`${label} payload > MAX_PAYLOAD_SIZE after strip, closing`);
                 closeBoth();
